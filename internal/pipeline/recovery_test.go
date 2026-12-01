@@ -33,6 +33,8 @@ func newRecoveryDocker() *recoveryDocker {
 	e := existingFixture()
 	e.Mounts = []container.MountPoint{mpVolume("config", "/etc/gobackup"), mpVolume("state", "/root/.gobackup")}
 	e.Env = []string{"TZ=Europe/Moscow", "TOKEN=synthetic-secret"}
+	e.LogConfig = container.LogConfig{Type: "json-file", Config: map[string]string{"max-size": "200k", "max-file": "3"}}
+	e.RestartPolicy = container.RestartPolicy{Name: "on-failure", MaximumRetryCount: 4}
 	return &recoveryDocker{engine: &e, running: true}
 }
 
@@ -94,6 +96,7 @@ func (d *recoveryDocker) ContainerCreate(_ context.Context, s docker.ContainerSp
 	d.creates++
 	e := docker.InspectResult{ID: fmt.Sprintf("replacement-%d", d.creates), Name: s.Name,
 		Image: s.Image, Command: s.Command, Env: s.Env, Labels: s.Labels,
+		LogConfig: s.LogConfig, RestartPolicy: s.RestartPolicy,
 		Networks: map[string]*network.EndpointSettings{}}
 	for _, n := range s.Networks {
 		e.Networks[n] = &network.EndpointSettings{}
@@ -171,6 +174,10 @@ func TestReconcile_recoversInterruptedReplacement(t *testing.T) {
 			if !reflect.DeepEqual(d.engine.Env, []string{"TZ=Europe/Moscow", "TOKEN=synthetic-secret"}) {
 				t.Fatal("engine environment lost")
 			}
+			want := newRecoveryDocker().engine
+			if !reflect.DeepEqual(d.engine.LogConfig, want.LogConfig) || d.engine.RestartPolicy != want.RestartPolicy {
+				t.Fatal("restart or logging policy lost during recovery")
+			}
 			if _, ok := d.engine.Networks["backup_net"]; !ok {
 				t.Error("engine network lost")
 			}
@@ -206,6 +213,52 @@ func TestReconcile_recoversWithoutCurrentSources(t *testing.T) {
 	}
 	if !d.running || d.engine == nil {
 		t.Fatal("pending replacement was skipped with no current sources")
+	}
+}
+
+const legacyReplacementRecord = `{"OldID":"abc123","Spec":{
+	"Image":"huacnlee/gobackup:latest","Name":"proj-gobackup-1",
+	"Labels":{"gobackup-docker.component":"gobackup","gobackup-docker.replaces":"abc123"}
+}}`
+
+func TestReconcile_recoversLegacyReplacementRecord(t *testing.T) {
+	d := newRecoveryDocker()
+	d.engine, d.running = nil, false
+	output := filepath.Join(t.TempDir(), "gobackup.yml")
+	if err := os.WriteFile(output+".container.json", []byte(legacyReplacementRecord), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := recoveryReconciler(t, d, output)
+	r.lister = &fakeLister{}
+	if err := r.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !d.running || d.creates != 1 || d.engine.Name != "proj-gobackup-1" {
+		t.Fatal("legacy record did not restore the engine")
+	}
+}
+
+func TestReconcile_recoversLegacyPoliciesBeforeRemovingEngine(t *testing.T) {
+	d := newRecoveryDocker()
+	d.engine.ID = "abc123"
+	d.failAt = "create"
+	want := *d.engine
+	output := filepath.Join(t.TempDir(), "gobackup.yml")
+	if err := os.WriteFile(output+".container.json", []byte(legacyReplacementRecord), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := recoveryReconciler(t, d, output)
+	r.lister = &fakeLister{}
+	if err := r.reconcile(context.Background()); err == nil || d.engine != nil {
+		t.Fatal("expected failure after removal of the old engine")
+	}
+	r = recoveryReconciler(t, d, output)
+	r.lister = &fakeLister{}
+	if err := r.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if d.engine == nil || !reflect.DeepEqual(d.engine.LogConfig, want.LogConfig) || d.engine.RestartPolicy != want.RestartPolicy {
+		t.Fatal("legacy recovery lost the original policies after a failed create")
 	}
 }
 

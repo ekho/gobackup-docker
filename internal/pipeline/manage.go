@@ -135,16 +135,23 @@ func ensureGobackupContainer(
 	if err := pending.validate(); err != nil {
 		return "", false, err
 	}
-	data, err = json.Marshal(pending)
-	if err != nil {
-		return "", false, fmt.Errorf("encode gobackup replacement record: %w", err)
-	}
-	// Persist before any destructive operation; env values require private mode.
-	if err := apply.AtomicWrite(pendingPath, data, 0o600); err != nil {
-		return "", false, fmt.Errorf("save gobackup replacement record: %w", err)
+	if err := saveReplacement(pendingPath, pending); err != nil {
+		return "", false, err
 	}
 	id, err := resumeGobackupReplacement(ctx, mgr, pending, pendingPath)
 	return id, err == nil, err
+}
+
+func saveReplacement(path string, pending pendingReplacement) error {
+	data, err := json.Marshal(pending)
+	if err != nil {
+		return fmt.Errorf("encode gobackup replacement record: %w", err)
+	}
+	// Persist before any destructive operation; env values require private mode.
+	if err := apply.AtomicWrite(path, data, 0o600); err != nil {
+		return fmt.Errorf("save gobackup replacement record: %w", err)
+	}
+	return nil
 }
 
 func resumeGobackupReplacement(ctx context.Context, mgr ContainerManager, p pendingReplacement, path string) (string, error) {
@@ -154,6 +161,21 @@ func resumeGobackupReplacement(ctx context.Context, mgr ContainerManager, p pend
 	}
 	id := existing.ID
 	if err == nil && id == p.OldID {
+		// Older records have neither policy. Recover what Docker still knows
+		// before removing the only container that holds it.
+		missingLogConfig := p.Spec.LogConfig.Type == "" && existing.LogConfig.Type != ""
+		missingRestartPolicy := p.Spec.RestartPolicy.Name == "" && existing.RestartPolicy.Name != ""
+		if missingLogConfig {
+			p.Spec.LogConfig = existing.LogConfig
+		}
+		if missingRestartPolicy {
+			p.Spec.RestartPolicy = existing.RestartPolicy
+		}
+		if missingLogConfig || missingRestartPolicy {
+			if err := saveReplacement(path, p); err != nil {
+				return "", err
+			}
+		}
 		log.Printf("[manage] stopping container %s ...", shortID(id))
 		if err := mgr.ContainerStop(ctx, id, nil); err != nil && !errdefs.IsNotFound(err) && !errdefs.IsNotModified(err) {
 			return "", fmt.Errorf("stop gobackup %s: %w", shortID(id), err)
@@ -227,8 +249,10 @@ func shQuote(s string) string {
 // discoverable on the next reconcile, and the name is preserved.
 func buildGobackupSpec(cfg gbcontainer.Config, existing docker.InspectResult, mounts []docker.MountDef, envVars []string, secretExports []secretExport) docker.ContainerSpec {
 	spec := docker.ContainerSpec{
-		Name:   existing.Name,
-		Mounts: mounts,
+		Name:          existing.Name,
+		Mounts:        mounts,
+		LogConfig:     existing.LogConfig,
+		RestartPolicy: existing.RestartPolicy,
 	}
 
 	spec.Image = existing.Image

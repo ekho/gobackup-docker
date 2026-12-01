@@ -29,26 +29,30 @@ type Container struct {
 }
 
 type InspectResult struct {
-	ID       string
-	Name     string
-	Image    string
-	Command  []string
-	Env      []string
-	Labels   map[string]string
-	Mounts   []container.MountPoint
-	Networks map[string]*network.EndpointSettings
+	ID            string
+	Name          string
+	Image         string
+	Command       []string
+	Env           []string
+	Labels        map[string]string
+	Mounts        []container.MountPoint
+	Networks      map[string]*network.EndpointSettings
+	LogConfig     container.LogConfig
+	RestartPolicy container.RestartPolicy
 }
 
 // ContainerSpec describes a container to create. Fields map directly to the
 // Docker SDK's container.Config, HostConfig, and NetworkingConfig.
 type ContainerSpec struct {
-	Image    string
-	Command  []string
-	Env      []string
-	Labels   map[string]string
-	Name     string // desired container name
-	Mounts   []MountDef
-	Networks []string
+	Image         string
+	Command       []string
+	Env           []string
+	Labels        map[string]string
+	Name          string // desired container name
+	Mounts        []MountDef
+	Networks      []string
+	LogConfig     container.LogConfig
+	RestartPolicy container.RestartPolicy
 }
 
 // MountDef describes a single mount in the HostConfig.Mounts format.
@@ -155,6 +159,10 @@ func (c *Client) ContainerInspect(ctx context.Context, id string) (InspectResult
 	if raw.NetworkSettings != nil {
 		result.Networks = raw.NetworkSettings.Networks
 	}
+	if raw.HostConfig != nil {
+		result.LogConfig = raw.HostConfig.LogConfig
+		result.RestartPolicy = raw.HostConfig.RestartPolicy
+	}
 
 	return result, nil
 }
@@ -189,7 +197,9 @@ func (c *Client) ContainerCreate(ctx context.Context, spec ContainerSpec) (strin
 	}
 
 	hostCfg := &container.HostConfig{
-		Mounts: hostMounts,
+		Mounts:        hostMounts,
+		LogConfig:     spec.LogConfig,
+		RestartPolicy: spec.RestartPolicy,
 	}
 
 	var netCfg *network.NetworkingConfig

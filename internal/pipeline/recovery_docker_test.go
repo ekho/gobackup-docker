@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/errdefs"
 
@@ -70,6 +71,11 @@ func TestDocker_recovery(t *testing.T) {
 		Name: name, Image: "alpine:3.23", Command: []string{"sleep", "300"}, Env: []string{"TOKEN=synthetic-secret"},
 		Labels: map[string]string{gobackupComponentLabel: gobackupComponentValue},
 		Mounts: []docker.MountDef{{Type: mount.TypeBind, Source: t.TempDir(), Target: "/etc/gobackup"}},
+		LogConfig: container.LogConfig{Type: "json-file", Config: map[string]string{
+			"max-size": "200k",
+			"max-file": "3",
+		}},
+		RestartPolicy: container.RestartPolicy{Name: "unless-stopped"},
 	}
 	id, err := d.ContainerCreate(ctx, base)
 	if err != nil {
@@ -96,6 +102,11 @@ func TestDocker_recovery(t *testing.T) {
 	}
 	if info.Name != name || !containsString(info.Env, "TOKEN=synthetic-secret") || len(info.Mounts) != 2 {
 		t.Fatal("replacement lost settings")
+	}
+	settings, err := exec.CommandContext(ctx, "docker", "inspect", "--format",
+		"{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config \"max-size\"}} {{index .HostConfig.LogConfig.Config \"max-file\"}}", newID).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(settings)) != "unless-stopped json-file 200k 3" {
+		t.Fatalf("replacement lost restart or logging policy: %s (%v)", settings, err)
 	}
 	running, err := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.State.Running}}", newID).Output()
 	if err != nil || strings.TrimSpace(string(running)) != "true" {
