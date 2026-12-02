@@ -2,33 +2,70 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 
+concurrency:
+  group: ghcr-release
+  queue: max
+
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
   publish:
+    if: github.event.deleted == false
     runs-on: ubuntu-latest
     env:
       IMAGE: ghcr.io/${{ github.repository }}
-      REF_TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Determine release tag
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            main=$(git ls-remote --exit-code origin refs/heads/main)
+            if [[ "${main%%$'\t'*}" != "$GITHUB_SHA" ]]; then
+              echo 'A newer push to main will handle the release.'
+              exit 0
+            fi
+            tag=$(python3 .github/scripts/next-release-tag.py)
+            if [[ -z "$tag" ]]; then
+              echo 'No release-worthy commits since the last stable tag.'
+              exit 0
+            fi
+            if git show-ref --verify --quiet "refs/tags/$tag"; then
+              echo "Tag $tag already exists outside the release history." >&2
+              exit 1
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v6
+        if: steps.version.outputs.tag != ''
         with:
           go-version-file: go.mod
       - name: Test gate
+        if: steps.version.outputs.tag != ''
         run: go test ./...
       - name: Log in to GHCR
+        if: steps.version.outputs.tag != ''
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
         run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
       - name: Set up buildx (container driver for multi-platform)
+        if: steps.version.outputs.tag != ''
         run: docker buildx create --use --name multiarch --driver docker-container
       - name: Build and push (linux/amd64, linux/arm64)
+        if: steps.version.outputs.tag != ''
+        env:
+          REF_TAG: ${{ steps.version.outputs.tag }}
         run: |
           image=$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')  # GHCR requires lowercase
           ver="${REF_TAG#v}"                                    # v2.2.45 -> 2.2.45
@@ -46,3 +83,8 @@ jobs:
           for t in "${tags[@]}"; do args+=(-t "$image:$t"); done
           echo "Publishing tags: ${tags[*]}"
           docker buildx build --platform linux/amd64,linux/arm64 "${args[@]}" --push .
+      - name: Record published version in Git
+        if: github.ref == 'refs/heads/main' && steps.version.outputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: git push origin "$GITHUB_SHA:refs/tags/$RELEASE_TAG"

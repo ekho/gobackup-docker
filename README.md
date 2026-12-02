@@ -16,6 +16,18 @@ it stops. You never edit `gobackup.yml` by hand.
 
 ---
 
+## Docker image releases
+
+Pushes to `main` check the Conventional Commits since the highest stable Git tag on the branch.
+`fix` and `perf` bump the patch version, `feat` bumps the minor version, and a breaking change
+(`!` in the commit header or a `BREAKING CHANGE:` footer) bumps the major version.
+Commits such as `docs` and `ci` without a breaking change skip the release unless the range
+also contains a release-worthy commit. With squash merges, make the final commit message conventional.
+
+After tests pass, the release workflow publishes the `linux/amd64` and `linux/arm64` image to GHCR
+as `X.Y.Z`, `X.Y`, `X`, and `latest`. It then records the release as `vX.Y.Z` in Git.
+Pushing a `v*` tag manually also triggers a build. Prerelease tags publish only their exact version.
+
 ## How it works
 
 ```
