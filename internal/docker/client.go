@@ -14,6 +14,7 @@ import (
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/client"
+	"github.com/docker/go-connections/nat"
 )
 
 // Client is a thin wrapper over the Docker SDK client.
@@ -39,6 +40,7 @@ type InspectResult struct {
 	Networks      map[string]*network.EndpointSettings
 	LogConfig     container.LogConfig
 	RestartPolicy container.RestartPolicy
+	Ports         *PortConfig
 }
 
 // ContainerSpec describes a container to create. Fields map directly to the
@@ -53,6 +55,15 @@ type ContainerSpec struct {
 	Networks      []string
 	LogConfig     container.LogConfig
 	RestartPolicy container.RestartPolicy
+	Ports         *PortConfig `json:",omitempty"`
+}
+
+// PortConfig stores Docker's requested port publication. A nil Ports field in a
+// saved replacement spec identifies records written before port support.
+type PortConfig struct {
+	Exposed    nat.PortSet
+	Bindings   nat.PortMap
+	PublishAll bool
 }
 
 // MountDef describes a single mount in the HostConfig.Mounts format.
@@ -147,6 +158,7 @@ func (c *Client) ContainerInspect(ctx context.Context, id string) (InspectResult
 		ID:     raw.ID,
 		Name:   strings.TrimPrefix(raw.Name, "/"),
 		Mounts: raw.Mounts,
+		Ports:  &PortConfig{},
 	}
 
 	if raw.Config != nil {
@@ -154,6 +166,7 @@ func (c *Client) ContainerInspect(ctx context.Context, id string) (InspectResult
 		result.Command = raw.Config.Cmd
 		result.Env = raw.Config.Env
 		result.Labels = raw.Config.Labels
+		result.Ports.Exposed = raw.Config.ExposedPorts
 	}
 
 	if raw.NetworkSettings != nil {
@@ -162,6 +175,8 @@ func (c *Client) ContainerInspect(ctx context.Context, id string) (InspectResult
 	if raw.HostConfig != nil {
 		result.LogConfig = raw.HostConfig.LogConfig
 		result.RestartPolicy = raw.HostConfig.RestartPolicy
+		result.Ports.Bindings = raw.HostConfig.PortBindings
+		result.Ports.PublishAll = raw.HostConfig.PublishAllPorts
 	}
 
 	return result, nil
@@ -200,6 +215,11 @@ func (c *Client) ContainerCreate(ctx context.Context, spec ContainerSpec) (strin
 		Mounts:        hostMounts,
 		LogConfig:     spec.LogConfig,
 		RestartPolicy: spec.RestartPolicy,
+	}
+	if spec.Ports != nil {
+		cfg.ExposedPorts = spec.Ports.Exposed
+		hostCfg.PortBindings = spec.Ports.Bindings
+		hostCfg.PublishAllPorts = spec.Ports.PublishAll
 	}
 
 	var netCfg *network.NetworkingConfig

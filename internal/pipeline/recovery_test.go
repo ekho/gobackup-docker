@@ -14,6 +14,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/errdefs"
+	"github.com/docker/go-connections/nat"
 
 	"github.com/ekho/gobackup-docker/internal/apply"
 	gbcontainer "github.com/ekho/gobackup-docker/internal/container"
@@ -35,6 +36,11 @@ func newRecoveryDocker() *recoveryDocker {
 	e.Env = []string{"TZ=Europe/Moscow", "TOKEN=synthetic-secret"}
 	e.LogConfig = container.LogConfig{Type: "json-file", Config: map[string]string{"max-size": "200k", "max-file": "3"}}
 	e.RestartPolicy = container.RestartPolicy{Name: "on-failure", MaximumRetryCount: 4}
+	e.Ports = &docker.PortConfig{
+		Exposed:    nat.PortSet{"2703/tcp": {}, "2704/udp": {}},
+		Bindings:   nat.PortMap{"2703/tcp": {{HostIP: "127.0.0.1", HostPort: "12703"}}},
+		PublishAll: true,
+	}
 	return &recoveryDocker{engine: &e, running: true}
 }
 
@@ -96,7 +102,7 @@ func (d *recoveryDocker) ContainerCreate(_ context.Context, s docker.ContainerSp
 	d.creates++
 	e := docker.InspectResult{ID: fmt.Sprintf("replacement-%d", d.creates), Name: s.Name,
 		Image: s.Image, Command: s.Command, Env: s.Env, Labels: s.Labels,
-		LogConfig: s.LogConfig, RestartPolicy: s.RestartPolicy,
+		LogConfig: s.LogConfig, RestartPolicy: s.RestartPolicy, Ports: s.Ports,
 		Networks: map[string]*network.EndpointSettings{}}
 	for _, n := range s.Networks {
 		e.Networks[n] = &network.EndpointSettings{}
@@ -177,6 +183,9 @@ func TestReconcile_recoversInterruptedReplacement(t *testing.T) {
 			want := newRecoveryDocker().engine
 			if !reflect.DeepEqual(d.engine.LogConfig, want.LogConfig) || d.engine.RestartPolicy != want.RestartPolicy {
 				t.Fatal("restart or logging policy lost during recovery")
+			}
+			if !reflect.DeepEqual(d.engine.Ports, want.Ports) {
+				t.Fatalf("replacement lost port configuration: got %+v, want %+v", d.engine.Ports, want.Ports)
 			}
 			if _, ok := d.engine.Networks["backup_net"]; !ok {
 				t.Error("engine network lost")
@@ -259,6 +268,9 @@ func TestReconcile_recoversLegacyPoliciesBeforeRemovingEngine(t *testing.T) {
 	}
 	if d.engine == nil || !reflect.DeepEqual(d.engine.LogConfig, want.LogConfig) || d.engine.RestartPolicy != want.RestartPolicy {
 		t.Fatal("legacy recovery lost the original policies after a failed create")
+	}
+	if !reflect.DeepEqual(d.engine.Ports, want.Ports) {
+		t.Fatal("legacy recovery lost the original ports after a failed create")
 	}
 }
 

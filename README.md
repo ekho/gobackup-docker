@@ -397,8 +397,8 @@ labels:
   gobackup.databases.main.password_file: "/run/secrets/db_pw"   # value = a Docker secret file in THIS container
 ```
 
-Supported credential keys: **`password`, `token`, `secret`, `access_key`, `secret_key`** (and the same under
-`storages.<id>.*` / `notifiers.<id>.*`). `credentials_file` (gobackup's own GCS keyfile key) is **not** affected.
+Supported credential keys are `password`, `token`, `secret`, `access_key`, `secret_key`, `passphrase` (SCP/SFTP),
+`client_secret` (Azure), and `secret_access_key` (S3). For GCS, `credentials_file` is a path the engine reads directly.
 Set at most one of the inline key, `_env`, or `_file` — a conflict or an unresolved value **skips the model** (fail-closed).
 
 Both render the config with a placeholder only — the plaintext is **never** written to `gobackup.yml`:
@@ -560,6 +560,7 @@ and neither container repeated the S3 credentials, telegram token, or schedule.
 |---|---|---|
 | `GOBACKUP_DOCKER_OUTPUT` | `/etc/gobackup/gobackup.yml` | Where to write the generated config (a volume shared with gobackup). |
 | `GOBACKUP_DOCKER_DEFAULTS` | `/etc/gobackup-docker/defaults.yml` | The shared profiles file. Missing file = label-only mode. |
+| `GOBACKUP_DOCKER_ENGINE_CONFIG` | *(empty)* | Path to an optional operator-owned YAML file with GoBackup's root `web` and `workdir` settings. |
 | `GOBACKUP_DOCKER_INSTANCE` | *(empty)* | Only manage containers with a matching `gobackup.instance` (or none). Lets multiple supervisors coexist. |
 | `GOBACKUP_DOCKER_HOST_ID` | *(daemon hostname)* | Host suffix for auto-generated model names. |
 | `GOBACKUP_DOCKER_EXPOSED_BY_DEFAULT` | `false` | If `true`, back up every container unless it sets `gobackup.enable=false`. Default is strict opt-in. |
@@ -569,6 +570,35 @@ and neither container repeated the S3 credentials, telegram token, or schedule.
 
 The Docker connection is taken from the environment (`DOCKER_HOST`, TLS, etc.), so rootless and remote Docker work
 without hardcoding the socket path.
+
+### GoBackup engine settings
+
+Mount a directory containing `engine.yml` into the supervisor, then set
+`GOBACKUP_DOCKER_ENGINE_CONFIG=/etc/gobackup-docker/engine/engine.yml` to match its location.
+For example, mount `./engine:/etc/gobackup-docker/engine:ro`. Mounting the directory lets the supervisor
+see edits that replace the file.
+
+```yaml
+web:
+  enabled: true
+  host: "0.0.0.0"
+  port: 2703
+  username: backup
+  password: "${GOBACKUP_WEB_PASSWORD}"
+workdir: /var/lib/gobackup/work
+```
+
+Set `GOBACKUP_WEB_PASSWORD` in the engine container's environment. A literal password would be copied
+into the generated YAML, which is written with mode `0644`. GoBackup expands the variable before parsing YAML.
+Use a value that survives that parse as a string, such as a random password with letters and digits that
+starts with a letter. If you set `workdir`, create a writable directory at that path in the engine container.
+The supervisor watches the file and keeps the last written
+configuration if it is missing or invalid. Restart GoBackup after changing process-level settings such as the
+HTTP listener or work directory. With `web.enabled: false`, schedules still run and GoBackup's HTTP endpoints,
+including metrics and the manual backup API, are unavailable.
+
+The supervisor preserves the engine's Docker port publication settings on replacement. Docker can allocate a
+different host port for a dynamic binding. Use a fixed host port if callers require a stable address.
 
 ---
 
@@ -589,8 +619,9 @@ curl http://localhost:2705/status
 curl -X POST "http://localhost:2705/api/perform?model=nextcloud"
 ```
 
-gobackup's own API on `:2703` (`/metrics`, `/api/config`, `/api/log`) remains available directly. Keep both on an
-internal network.
+GoBackup's own HTTP server (port `2703` by default) serves metrics and its other API routes directly. In
+GoBackup 3.1.1, the engine registers these routes before it attaches Basic Auth. Keep the listener on an
+internal network or protect it with an authenticating proxy.
 
 ---
 
@@ -608,6 +639,8 @@ internal network.
 - **SQLite databases (`gobackup.databases.<id>.type: sqlite`):** file-based, not network. The supervisor mounts the
   DB file's backing volume into the engine **read-write** and rewrites `path` to `/volumes/<model>/…`, just like
   archive files. See [SQLite databases by file path](#sqlite-databases-by-file-path-automatic-volume-mounting).
+- **Other engine-side files:** mount Redis RDB files in copy mode, GCS credential files, and SSH private
+  keys explicitly in the GoBackup service's Compose configuration. Use paths as seen inside that service.
 
 ---
 

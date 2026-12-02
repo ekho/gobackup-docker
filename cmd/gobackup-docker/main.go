@@ -25,6 +25,7 @@ func main() {
 
 	cfg := pipeline.Config{
 		DefaultsPath:     env("GOBACKUP_DOCKER_DEFAULTS", "/etc/gobackup-docker/defaults.yml"),
+		EngineConfigPath: os.Getenv("GOBACKUP_DOCKER_ENGINE_CONFIG"),
 		Instance:         os.Getenv("GOBACKUP_DOCKER_INSTANCE"),
 		ExposedByDefault: envBool("GOBACKUP_DOCKER_EXPOSED_BY_DEFAULT", false),
 		Debounce:         envDur("GOBACKUP_DOCKER_DEBOUNCE", 500*time.Millisecond),
@@ -72,6 +73,9 @@ func main() {
 
 	go dc.WatchEvents(ctx, fire)
 	go pipeline.WatchFile(ctx, cfg.DefaultsPath, fire)
+	if cfg.EngineConfigPath != "" {
+		go pipeline.WatchFile(ctx, cfg.EngineConfigPath, fire)
+	}
 	fire() // initial reconcile
 
 	log.Printf("[main] gobackup-docker up: output=%s defaults=%s host=%q instance=%q exposedByDefault=%v debounce=%s",

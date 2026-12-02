@@ -15,14 +15,14 @@ import (
 func WatchFile(ctx context.Context, path string, fire func()) {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
-		log.Printf("[defaults-watch] cannot create watcher: %v", err)
+		log.Printf("[config-watch] cannot create watcher for %s: %v", path, err)
 		return
 	}
 	defer w.Close()
 
 	dir := filepath.Dir(path)
 	if err := w.Add(dir); err != nil {
-		log.Printf("[defaults-watch] cannot watch %s (defaults edits won't auto-apply): %v", dir, err)
+		log.Printf("[config-watch] cannot watch %s: %v", path, err)
 		return
 	}
 	target := filepath.Clean(path)
@@ -42,7 +42,7 @@ func WatchFile(ctx context.Context, path string, fire func()) {
 			if !ok {
 				return
 			}
-			log.Printf("[defaults-watch] %v", err)
+			log.Printf("[config-watch] %s: %v", path, err)
 		}
 	}
 }

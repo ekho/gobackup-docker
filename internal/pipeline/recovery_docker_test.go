@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/errdefs"
+	"github.com/docker/go-connections/nat"
 
 	gbcontainer "github.com/ekho/gobackup-docker/internal/container"
 	"github.com/ekho/gobackup-docker/internal/docker"
@@ -67,6 +70,14 @@ func TestDocker_recovery(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostPort := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
 	base := docker.ContainerSpec{
 		Name: name, Image: "alpine:3.23", Command: []string{"sleep", "300"}, Env: []string{"TOKEN=synthetic-secret"},
 		Labels: map[string]string{gobackupComponentLabel: gobackupComponentValue},
@@ -76,6 +87,10 @@ func TestDocker_recovery(t *testing.T) {
 			"max-file": "3",
 		}},
 		RestartPolicy: container.RestartPolicy{Name: "unless-stopped"},
+		Ports: &docker.PortConfig{
+			Exposed:  nat.PortSet{"2703/tcp": {}},
+			Bindings: nat.PortMap{"2703/tcp": {{HostIP: "127.0.0.1", HostPort: hostPort}}},
+		},
 	}
 	id, err := d.ContainerCreate(ctx, base)
 	if err != nil {
@@ -102,6 +117,10 @@ func TestDocker_recovery(t *testing.T) {
 	}
 	if info.Name != name || !containsString(info.Env, "TOKEN=synthetic-secret") || len(info.Mounts) != 2 {
 		t.Fatal("replacement lost settings")
+	}
+	ports, err := exec.CommandContext(ctx, "docker", "port", newID, "2703/tcp").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(ports)) != net.JoinHostPort("127.0.0.1", hostPort) {
+		t.Fatalf("replacement lost published loopback port: %s (%v)", ports, err)
 	}
 	settings, err := exec.CommandContext(ctx, "docker", "inspect", "--format",
 		"{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config \"max-size\"}} {{index .HostConfig.LogConfig.Config \"max-file\"}}", newID).CombinedOutput()

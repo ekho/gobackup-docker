@@ -574,3 +574,76 @@ func TestWatchFile_firesOnWrite(t *testing.T) {
 		t.Fatal("WatchFile did not fire on write")
 	}
 }
+
+func TestReconcile_engineConfig(t *testing.T) {
+	engine := writeDefaults(t, "web:\n  enabled: false\n  host: 127.0.0.1\n  port: 2707\n  username: backup\n  password: ${WEB_PASSWORD}\nworkdir: /scratch\n")
+	out := filepath.Join(t.TempDir(), "gobackup.yml")
+	lister := &fakeLister{containers: []docker.Container{{Name: "db", Labels: map[string]string{
+		"gobackup.enable":            "true",
+		"gobackup.databases.pg.type": "postgresql",
+		"gobackup.web.host":          "app.example",
+	}}}}
+	r := NewReconciler(Config{DefaultsPath: writeDefaults(t, defaultsProfile), EngineConfigPath: engine}, lister, &apply.FileWriter{Path: out})
+	if models := readModels(t, r, out); models["db"] == nil {
+		t.Fatal("generated db model is missing")
+	}
+	before, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Web struct {
+			Enabled  *bool
+			Host     string
+			Port     int
+			Username string
+			Password string
+		}
+		Workdir string
+	}
+	if err := yaml.Unmarshal(before, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Web.Enabled == nil || *doc.Web.Enabled || doc.Web.Host != "127.0.0.1" || doc.Web.Port != 2707 ||
+		doc.Web.Username != "backup" || doc.Web.Password != "${WEB_PASSWORD}" || doc.Workdir != "/scratch" {
+		t.Fatalf("unexpected generated root settings: %+v", doc)
+	}
+
+	for _, bad := range []string{
+		"models: {}\n", "web: [\n", "web: false\n", "web: {password: [invalid]}\n",
+		"web: {port: {typo: 2703}}\n", "web: {}\n---\nworkdir: /other\n",
+	} {
+		if err := os.WriteFile(engine, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.reconcile(context.Background()); err == nil {
+			t.Errorf("unexpected success for %q", bad)
+		}
+	}
+	if err := os.Remove(engine); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reconcile(context.Background()); err == nil {
+		t.Error("unexpected success for missing engine config")
+	}
+	after, err := os.ReadFile(out)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("last good output changed: %v\n%s", err, after)
+	}
+}
+
+func TestReconcile_doesNotOverwriteEngineConfig(t *testing.T) {
+	input := writeDefaults(t, "web: {enabled: false}\n")
+	out := filepath.Join(filepath.Dir(input), "output.yml")
+	if err := os.Link(input, out); err != nil {
+		t.Fatal(err)
+	}
+	r := NewReconciler(Config{EngineConfigPath: input}, &fakeLister{}, &apply.FileWriter{Path: out})
+	if err := r.reconcile(context.Background()); err == nil {
+		t.Fatal("expected an error for aliased input and output")
+	}
+	after, err := os.ReadFile(out)
+	if err != nil || string(after) != "web: {enabled: false}\n" {
+		t.Fatalf("engine config overwritten: %q, %v", after, err)
+	}
+}

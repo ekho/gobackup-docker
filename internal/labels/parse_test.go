@@ -123,6 +123,24 @@ func TestParse_modelTree(t *testing.T) {
 	}
 }
 
+func TestParse_storageCredentialSources(t *testing.T) {
+	for _, field := range []string{"passphrase", "client_secret", "secret_access_key"} {
+		for _, kind := range []CredKind{CredEnv, CredFile} {
+			t.Run(field+"/"+string(kind), func(t *testing.T) {
+				ref := "STORAGE_SECRET"
+				if kind == CredFile {
+					ref = "/run/secrets/storage"
+				}
+				got := Parse(map[string]string{"gobackup.storages.remote." + field + "_" + string(kind): ref}, true)
+				want := []CredRef{{Path: []string{"storages", "remote", field}, Kind: kind, Ref: ref}}
+				if !reflect.DeepEqual(got.CredRefs, want) || len(got.Model) != 0 {
+					t.Fatalf("got references %#v and model %#v, want %#v and empty model", got.CredRefs, got.Model, want)
+				}
+			})
+		}
+	}
+}
+
 func TestParse_credRefs(t *testing.T) {
 	labels := map[string]string{
 		"gobackup.enable":                        "true",

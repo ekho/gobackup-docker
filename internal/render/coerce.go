@@ -111,14 +111,14 @@ func splitCSV(s string) []any {
 }
 
 func coerceScalar(key, s string) any {
+	if isProtectedKey(key) {
+		return s
+	}
 	switch strings.ToLower(s) {
 	case "true":
 		return true
 	case "false":
 		return false
-	}
-	if isProtectedKey(key) {
-		return s
 	}
 	if isPlainInt(s) {
 		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
@@ -135,7 +135,7 @@ func isProtectedKey(key string) bool {
 	if k == "id" || k == "host" || strings.HasSuffix(k, "_id") {
 		return true
 	}
-	for _, frag := range []string{"password", "token", "secret", "key"} {
+	for _, frag := range []string{"password", "passphrase", "token", "secret", "key"} {
 		if strings.Contains(k, frag) {
 			return true
 		}

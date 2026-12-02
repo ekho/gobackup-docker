@@ -161,17 +161,21 @@ func resumeGobackupReplacement(ctx context.Context, mgr ContainerManager, p pend
 	}
 	id := existing.ID
 	if err == nil && id == p.OldID {
-		// Older records have neither policy. Recover what Docker still knows
-		// before removing the only container that holds it.
+		// Recover settings omitted by older records before removing the only
+		// container that holds them.
 		missingLogConfig := p.Spec.LogConfig.Type == "" && existing.LogConfig.Type != ""
 		missingRestartPolicy := p.Spec.RestartPolicy.Name == "" && existing.RestartPolicy.Name != ""
+		missingPorts := p.Spec.Ports == nil && existing.Ports != nil
 		if missingLogConfig {
 			p.Spec.LogConfig = existing.LogConfig
 		}
 		if missingRestartPolicy {
 			p.Spec.RestartPolicy = existing.RestartPolicy
 		}
-		if missingLogConfig || missingRestartPolicy {
+		if missingPorts {
+			p.Spec.Ports = existing.Ports
+		}
+		if missingLogConfig || missingRestartPolicy || missingPorts {
 			if err := saveReplacement(path, p); err != nil {
 				return "", err
 			}
@@ -253,6 +257,7 @@ func buildGobackupSpec(cfg gbcontainer.Config, existing docker.InspectResult, mo
 		Mounts:        mounts,
 		LogConfig:     existing.LogConfig,
 		RestartPolicy: existing.RestartPolicy,
+		Ports:         existing.Ports,
 	}
 
 	spec.Image = existing.Image

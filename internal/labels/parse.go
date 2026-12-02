@@ -45,11 +45,14 @@ const (
 // excluded so gobackup's real `storages.<id>.credentials_file` key (a GCS
 // keyfile path gobackup reads itself) is never hijacked as a credential ref.
 var credKeys = map[string]bool{
-	"password":   true,
-	"token":      true,
-	"secret":     true,
-	"access_key": true,
-	"secret_key": true,
+	"password":          true,
+	"token":             true,
+	"secret":            true,
+	"access_key":        true,
+	"secret_key":        true,
+	"passphrase":        true,
+	"client_secret":     true,
+	"secret_access_key": true,
 }
 
 // CredRef is a credential whose value is sourced indirectly (from an env var or

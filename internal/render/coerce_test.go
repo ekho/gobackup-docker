@@ -14,10 +14,14 @@ func TestCoerceScalar(t *testing.T) {
 		{"port", "5432", 5432},    // plain int → int
 		{"enabled", "true", true}, // bool
 		{"on_success", "False", false},
-		{"chat_id", "66097481", "66097481"},                     // identifier → stays string
-		{"access_key_id", "12345", "12345"},                     // *_id → stays string
-		{"token", "999", "999"},                                 // secret-ish → stays string
-		{"password", "0000", "0000"},                            // secret → stays string
+		{"chat_id", "66097481", "66097481"}, // identifier → stays string
+		{"access_key_id", "12345", "12345"}, // *_id → stays string
+		{"token", "999", "999"},             // secret-ish → stays string
+		{"password", "0000", "0000"},        // secret → stays string
+		{"passphrase", "123", "123"},
+		{"passphrase", "TRUE", "TRUE"},
+		{"client_secret", "FALSE", "FALSE"},
+		{"secret_access_key", "TRUE", "TRUE"},
 		{"host", "10", "10"},                                    // host → stays string
 		{"path", "/backups/x", "/backups/x"},                    // non-numeric → string
 		{"code", "007", "007"},                                  // leading zero → stays string
