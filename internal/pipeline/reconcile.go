@@ -24,8 +24,8 @@ import (
 
 // Config holds the reconciler's runtime settings.
 type Config struct {
-	DefaultsPath     string        // path to defaults.yml (profiles)
-	EngineConfigPath string        // optional path to the GoBackup root settings
+	DefaultsPath     string // path to defaults.yml (profiles)
+	EngineConfig     render.EngineConfig
 	Instance         string        // GOBACKUP_DOCKER_INSTANCE ("" = manage all)
 	HostID           string        // docker host id, suffix for auto model names
 	ExposedByDefault bool          // include containers without gobackup.enable
@@ -344,15 +344,9 @@ func (r *Reconciler) render(ctx context.Context) (cfg map[string]any, nSources i
 	if err != nil {
 		return nil, 0, nil, nil, err
 	}
-	engineConfig, err := render.LoadEngineConfig(r.cfg.EngineConfigPath, r.writer.Path)
-	if err != nil {
-		return nil, 0, nil, nil, err
-	}
 
 	cfg, creds = render.BuildWithCreds(sources, profiles, r.cfg.HostID, r.cfg.Instance)
-	for key, value := range engineConfig {
-		cfg[key] = value
-	}
+	r.cfg.EngineConfig.Apply(cfg)
 	return cfg, len(sources), modelToContainer, creds, nil
 }
 

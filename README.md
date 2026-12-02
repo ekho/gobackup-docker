@@ -69,6 +69,9 @@ the gobackup container to mount that data in** (archive files read-only, SQLite 
 
 ## Quick start
 
+This example uses a shared profile for several settings. For a Compose-only setup, see
+[GoBackup engine settings](#gobackup-engine-settings).
+
 `docker-compose.yml`:
 
 ```yaml
@@ -560,7 +563,6 @@ and neither container repeated the S3 credentials, telegram token, or schedule.
 |---|---|---|
 | `GOBACKUP_DOCKER_OUTPUT` | `/etc/gobackup/gobackup.yml` | Where to write the generated config (a volume shared with gobackup). |
 | `GOBACKUP_DOCKER_DEFAULTS` | `/etc/gobackup-docker/defaults.yml` | The shared profiles file. Missing file = label-only mode. |
-| `GOBACKUP_DOCKER_ENGINE_CONFIG` | *(empty)* | Path to an optional operator-owned YAML file with GoBackup's root `web` and `workdir` settings. |
 | `GOBACKUP_DOCKER_INSTANCE` | *(empty)* | Only manage containers with a matching `gobackup.instance` (or none). Lets multiple supervisors coexist. |
 | `GOBACKUP_DOCKER_HOST_ID` | *(daemon hostname)* | Host suffix for auto-generated model names. |
 | `GOBACKUP_DOCKER_EXPOSED_BY_DEFAULT` | `false` | If `true`, back up every container unless it sets `gobackup.enable=false`. Default is strict opt-in. |
@@ -573,29 +575,55 @@ without hardcoding the socket path.
 
 ### GoBackup engine settings
 
-Mount a directory containing `engine.yml` into the supervisor, then set
-`GOBACKUP_DOCKER_ENGINE_CONFIG=/etc/gobackup-docker/engine/engine.yml` to match its location.
-For example, mount `./engine:/etc/gobackup-docker/engine:ro`. Mounting the directory lets the supervisor
-see edits that replace the file.
+Set engine-wide options on the **supervisor service** in Compose. Omit any variable to use GoBackup's default.
+
+| Supervisor variable | GoBackup setting |
+|---|---|
+| `GOBACKUP_DOCKER_WEB_ENABLED` | `web.enabled` |
+| `GOBACKUP_DOCKER_WEB_HOST` | `web.host` |
+| `GOBACKUP_DOCKER_WEB_PORT` | `web.port` |
+| `GOBACKUP_DOCKER_WEB_USERNAME` | `web.username` |
+| `GOBACKUP_DOCKER_WEB_PASSWORD_ENV` | Name of the variable holding `web.password` in the GoBackup container |
+| `GOBACKUP_DOCKER_WORKDIR` | `workdir`, a writable directory inside the GoBackup container |
+
+For example, to disable the engine's HTTP listener and configure a backup job entirely in Compose,
+add these settings to the supervisor and database services. Retain the shared config and state volumes
+from the quick start. Mount a writable backup volume at `/backups` in the GoBackup service.
 
 ```yaml
-web:
-  enabled: true
-  host: "0.0.0.0"
-  port: 2703
-  username: backup
-  password: "${GOBACKUP_WEB_PASSWORD}"
-workdir: /var/lib/gobackup/work
+services:
+  gobackup-docker:
+    environment:
+      GOBACKUP_DOCKER_WEB_ENABLED: "false"
+  nextcloud-db:
+    labels:
+      gobackup.enable: "true"
+      gobackup.databases.db.type: postgresql
+      gobackup.databases.db.host: nextcloud-db
+      gobackup.databases.db.database: nextcloud
+      gobackup.databases.db.username: postgres
+      gobackup.databases.db.password: "$${NEXTCLOUD_DB_PASSWORD}"
+      gobackup.schedule.cron: "0 1 * * *"
+      gobackup.storages.local.type: local
+      gobackup.storages.local.path: /backups
+      gobackup.storages.local.keep: "10"
 ```
 
-Set `GOBACKUP_WEB_PASSWORD` in the engine container's environment. A literal password would be copied
-into the generated YAML, which is written with mode `0644`. GoBackup expands the variable before parsing YAML.
-Use a value that survives that parse as a string, such as a random password with letters and digits that
-starts with a letter. If you set `workdir`, create a writable directory at that path in the engine container.
-The supervisor watches the file and keeps the last written
-configuration if it is missing or invalid. Restart GoBackup after changing process-level settings such as the
-HTTP listener or work directory. With `web.enabled: false`, schedules still run and GoBackup's HTTP endpoints,
-including metrics and the manual backup API, are unavailable.
+Set `NEXTCLOUD_DB_PASSWORD` in the GoBackup service's environment as in the quick start. The labels above
+supply the schedule and storage, so this setup needs no `defaults.yml` or defaults bind mount.
+
+For web credentials, set `GOBACKUP_DOCKER_WEB_PASSWORD_ENV: GOBACKUP_WEB_PASSWORD` on the supervisor and
+`GOBACKUP_WEB_PASSWORD` on the GoBackup service. The generated YAML contains the variable reference.
+GoBackup substitutes the value before parsing YAML, so use a YAML-safe string, such as a random password
+with letters and digits that starts with a letter.
+
+After changing supervisor variables, recreate the supervisor, then restart GoBackup to apply the new
+listener or work directory. If you change the web port, update `GOBACKUP_DOCKER_GOBACKUP_URL` if you use the
+manual backup proxy. Disabling the listener leaves scheduled backups active and disables the engine's
+HTTP routes, including metrics and manual backup.
+
+If you used `GOBACKUP_DOCKER_ENGINE_CONFIG`, move its settings to these Compose variables and remove that
+variable and its file mount.
 
 The supervisor preserves the engine's Docker port publication settings on replacement. Docker can allocate a
 different host port for a dynamic binding. Use a fixed host port if callers require a stable address.

@@ -1,5 +1,7 @@
 # GoBackup Engine Configuration Implementation Plan
 
+The operator-owned file in the original plan was superseded by [Compose environment variables](../../../README.md#gobackup-engine-settings).
+
 > **For agentic workers:** Use superpowers:executing-plans for the individual changes. Verify each regression before and after the fix.
 
 The agreed scope adds operator-supplied GoBackup settings, preserves Docker port publication during replacement and recovery, and recognizes three additional credential names. Redis RDB, GCS credential files, and SSH keys use explicit Compose mounts.

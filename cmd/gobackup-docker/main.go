@@ -16,6 +16,7 @@ import (
 	"github.com/ekho/gobackup-docker/internal/container"
 	"github.com/ekho/gobackup-docker/internal/docker"
 	"github.com/ekho/gobackup-docker/internal/pipeline"
+	"github.com/ekho/gobackup-docker/internal/render"
 	"github.com/ekho/gobackup-docker/internal/webapi"
 )
 
@@ -23,9 +24,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	engineConfig, err := render.EngineConfigFromEnv(os.Getenv)
+	if err != nil {
+		log.Fatalf("[main] %v", err)
+	}
+
 	cfg := pipeline.Config{
 		DefaultsPath:     env("GOBACKUP_DOCKER_DEFAULTS", "/etc/gobackup-docker/defaults.yml"),
-		EngineConfigPath: os.Getenv("GOBACKUP_DOCKER_ENGINE_CONFIG"),
+		EngineConfig:     engineConfig,
 		Instance:         os.Getenv("GOBACKUP_DOCKER_INSTANCE"),
 		ExposedByDefault: envBool("GOBACKUP_DOCKER_EXPOSED_BY_DEFAULT", false),
 		Debounce:         envDur("GOBACKUP_DOCKER_DEBOUNCE", 500*time.Millisecond),
@@ -73,9 +79,6 @@ func main() {
 
 	go dc.WatchEvents(ctx, fire)
 	go pipeline.WatchFile(ctx, cfg.DefaultsPath, fire)
-	if cfg.EngineConfigPath != "" {
-		go pipeline.WatchFile(ctx, cfg.EngineConfigPath, fire)
-	}
 	fire() // initial reconcile
 
 	log.Printf("[main] gobackup-docker up: output=%s defaults=%s host=%q instance=%q exposedByDefault=%v debounce=%s",
